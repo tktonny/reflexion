@@ -8,6 +8,8 @@ REFLEXION is a daily reassurance companion for Singaporean elderly: a smart-mirr
 
 `README.md` at the repo root is the orientation for a human arriving cold (product, one-way data flow, packages, quickstarts). This file is the working notes — conventions plus the specific things that have bitten us.
 
+**Product name is Dearly; start with `docs/dearly/README.md`** (Dec 2026 discovery, staging plan, agent workflow, open decisions). Some facts below are stale: server CI exists (`.github/workflows/server.yml`) and caregiver-app has `typecheck` and `test` scripts.
+
 **Canonical reference: `docs/ARCHITECTURE-AND-API.md`** (three apps, all end-to-end flows, every v1 endpoint, full collection map, deployment topology). The legacy Python clinic platform now archived in `_archived/` (dead code, reference only).
 
 ## Repo layout
