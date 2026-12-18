@@ -1,13 +1,23 @@
 import cors from 'cors'
-import express, { type ErrorRequestHandler } from 'express'
-import { router } from './routes/router.js'
+import express, { type ErrorRequestHandler, type Router } from 'express'
 import { v1Router } from './v1/router.js'
 import { apiErrorHandler, requestContext, v1NotFound } from './v1/platform/http.js'
 import { rateLimit } from './v1/platform/rateLimit.js'
 import { auditAccess } from './v1/platform/audit.js'
 import { maybeMountLocalObjectStore } from './v1/platform/objectStoreLocal.js'
 
-export function createApp() {
+export type AppOptions = {
+  /**
+   * The unauthenticated legacy routes (identity is a nurseId in the query or body). Only `src/routes/` can build
+   * this router, and `src/routes/` is not part of the production build: `npm run build` compiles
+   * tsconfig.build.json, which leaves it out, and then fails if any compiled file outside dist/routes imports it.
+   * The production entry point (dist/index.js) therefore has no way to serve these routes, whatever the env says.
+   * Tests and `npm run dev:legacy` pass it from source.
+   */
+  legacyApi?: Router
+}
+
+export function createApp(options: AppOptions = {}) {
   const app = express()
 
   app.disable('x-powered-by')
@@ -52,14 +62,7 @@ export function createApp() {
 
   app.use('/api/v1/auth', rateLimit({ namespace: 'auth', maximum: Number(process.env.AUTH_RATE_LIMIT_PER_MINUTE || 20) }))
   app.use('/api/v1', rateLimit({ namespace: 'api', maximum: Number(process.env.API_RATE_LIMIT_PER_MINUTE || 300) }), auditAccess, v1Router)
-  if (process.env.ENABLE_LEGACY_API === 'true') {
-    app.use((_request, response, next) => {
-      response.setHeader('Deprecation', 'true')
-      response.setHeader('Sunset', process.env.LEGACY_API_SUNSET || 'Thu, 31 Dec 2026 23:59:59 GMT')
-      next()
-    })
-    app.use(router)
-  }
+  if (options.legacyApi) app.use(options.legacyApi)
   app.use(v1NotFound)
   app.use(apiErrorHandler)
   app.use(notFoundHandler)
