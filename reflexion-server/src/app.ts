@@ -52,7 +52,7 @@ export function createApp() {
 
   app.use('/api/v1/auth', rateLimit({ namespace: 'auth', maximum: Number(process.env.AUTH_RATE_LIMIT_PER_MINUTE || 20) }))
   app.use('/api/v1', rateLimit({ namespace: 'api', maximum: Number(process.env.API_RATE_LIMIT_PER_MINUTE || 300) }), auditAccess, v1Router)
-  if (process.env.ENABLE_LEGACY_API === 'true') {
+  if (legacyApiEnabled(process.env)) {
     app.use((_request, response, next) => {
       response.setHeader('Deprecation', 'true')
       response.setHeader('Sunset', process.env.LEGACY_API_SUNSET || 'Thu, 31 Dec 2026 23:59:59 GMT')
@@ -66,6 +66,25 @@ export function createApp() {
   app.use(errorHandler)
 
   return app
+}
+
+/**
+ * The legacy root routes are unauthenticated (identity is a nurseId in the query or body). They are off in
+ * production and must stay off: a single env var used to be enough to expose caregiver and patient data again.
+ * In production they now also need ALLOW_LEGACY_API_IN_PRODUCTION set to the exact acknowledgement below, so an
+ * accidental `ENABLE_LEGACY_API=true` (copied .env, old runbook) leaves them unmounted and logs why.
+ */
+export const LEGACY_PRODUCTION_ACKNOWLEDGEMENT = 'unauthenticated-patient-data'
+
+export function legacyApiEnabled(env: NodeJS.ProcessEnv): boolean {
+  if (env.ENABLE_LEGACY_API !== 'true') return false
+  if (env.NODE_ENV !== 'production') return true
+  if (env.ALLOW_LEGACY_API_IN_PRODUCTION === LEGACY_PRODUCTION_ACKNOWLEDGEMENT) return true
+  console.error(
+    'ENABLE_LEGACY_API=true was ignored in production: the legacy routes are unauthenticated. ' +
+      'Set ALLOW_LEGACY_API_IN_PRODUCTION only with written approval from the product owner.',
+  )
+  return false
 }
 
 // The Linux (Electron) mirror is a Chromium renderer served from a LOOPBACK http server inside the
