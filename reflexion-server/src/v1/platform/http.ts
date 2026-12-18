@@ -27,6 +27,16 @@ export function v1NotFound(request: Request, _response: Response, next: NextFunc
   next()
 }
 
+/** express.json() rejects unreadable bodies (bad JSON, too large, bad gzip) with an http-errors 4xx that carries
+ *  `expose: true`. Those are the client's fault: answer with that status and retryable false, not a retryable 500
+ *  that tells a device to resend the same broken body. */
+function requestBodyError(error: unknown): ApiError | null {
+  const candidate = error as { status?: unknown; expose?: unknown } | null
+  if (!candidate || candidate.expose !== true || typeof candidate.status !== 'number') return null
+  if (candidate.status < 400 || candidate.status > 499) return null
+  return new ApiError(candidate.status, 'INVALID_REQUEST_BODY', 'The request body could not be read.')
+}
+
 export const apiErrorHandler: ErrorRequestHandler = (error, request, response, next) => {
   if (!request.path.startsWith('/api/v1')) {
     next(error)
@@ -34,8 +44,8 @@ export const apiErrorHandler: ErrorRequestHandler = (error, request, response, n
   }
   const apiError = error instanceof ApiError
     ? error
-    : new ApiError(500, 'INTERNAL_ERROR', 'An unexpected server error occurred.', true)
-  if (!(error instanceof ApiError)) console.error(`[${request.requestId}]`, error)
+    : requestBodyError(error) ?? new ApiError(500, 'INTERNAL_ERROR', 'An unexpected server error occurred.', true)
+  if (!(error instanceof ApiError) && apiError.status >= 500) console.error(`[${request.requestId}]`, error)
   response.status(apiError.status).json({
     error: {
       code: apiError.code,
