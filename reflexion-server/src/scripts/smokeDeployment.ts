@@ -44,10 +44,18 @@ const missingBody = await missing.json() as any
 assert.equal(missingBody?.error?.code, 'ROUTE_NOT_FOUND')
 assert.ok(missingBody?.meta?.requestId)
 
+// The unauthenticated legacy routes are not in the production build. Prove it on the live origin with read-only
+// GETs: if any of these answers anything but a plain 404, the deployed artifact is not the one this repo builds.
+for (const path of ['/nurse-patient-config/latest?nurseId=000000000000000000000000', '/conversation-session-counts', '/patient-trend']) {
+  const legacy = await fetch(`${apiBase}${path}`, { signal: AbortSignal.timeout(10_000) })
+  assert.equal(legacy.status, 404, `Legacy route GET ${path} must not be served (got ${legacy.status}).`)
+  assert.equal(legacy.headers.get('deprecation'), null, `Legacy route GET ${path} must not carry legacy headers.`)
+}
+
 console.log(JSON.stringify({
   ok: true,
   apiBase,
-  checks: ['health', 'security_headers', 'v1_auth_boundary', 'v1_error_envelope'],
+  checks: ['health', 'security_headers', 'v1_auth_boundary', 'v1_error_envelope', 'legacy_routes_absent'],
 }, null, 2))
 
 function argument(name: string) {

@@ -1,6 +1,6 @@
 # Reflexion Platform API
 
-The self-hostable Reflexion backend shared by the Caregiver app and Mirror devices. The `/api/v1` surface is the production contract. Old routes remain in source for migration only and are disabled unless `ENABLE_LEGACY_API=true` is set explicitly.
+The self-hostable Reflexion backend shared by the Caregiver app and Mirror devices. The `/api/v1` surface is the production contract. Old unauthenticated routes remain in `src/routes/` for local migration work only: they are not compiled into the production build, and `npm run dev:legacy` serves them locally.
 
 ## Implemented platform boundary
 

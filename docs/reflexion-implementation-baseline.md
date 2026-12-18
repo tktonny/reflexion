@@ -32,7 +32,7 @@ These were flagged by the phase audit (2026-07-23) as ambiguous. Resolved here p
 1. **v1 is canonical.** `reflexion-server/src/v1/**` (`/api/v1`) is the single source of truth for
    pairing, sessions, realtime tickets, status, tools, and monitoring. Every legacy endpoint
    (`/api/qwen-token`, `/nurse-patient-config/*`, `/nurse-patient-config/mirrors/connect`) is
-   **deprecated**, gated behind `ENABLE_LEGACY_API`, and slated for removal at the 2026-12-31 Sunset.
+   **deprecated**, excluded from the production build (development only), and slated for removal at the 2026-12-31 Sunset.
    New work targets v1 only.
 2. **Caregiver status source = `GET /api/v1/patients/:id/status`** (`computeCaregiverStatus`). The
    caregiver app must migrate off `/nurse-patient-config/latest`. This requires the app to obtain a

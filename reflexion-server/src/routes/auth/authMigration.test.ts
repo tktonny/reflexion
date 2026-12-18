@@ -23,12 +23,12 @@ test('v1 login and password reset survive duplicate users and stay in step with 
   process.env.JWT_SECRET = 'auth-migration-jwt-secret-at-least-32-characters'
   process.env.PAIRING_PEPPER = 'auth-migration-pairing-pepper-at-least-32-chars'
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'auth-migration-encryption-key-at-least-32-chars'
-  process.env.ENABLE_LEGACY_API = 'true'
   process.env.AUTH_RATE_LIMIT_PER_MINUTE = '1000'
   process.env.API_RATE_LIMIT_PER_MINUTE = '5000'
 
   const { createApp } = await import('../../app.js')
-  const app = request(createApp())
+  const { legacyApi } = await import('../legacyApi.js')
+  const app = request(createApp({ legacyApi: legacyApi() }))
   const db = await getDb()
 
   const email = 'caregiver@example.com'

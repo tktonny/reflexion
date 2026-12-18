@@ -2,13 +2,15 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import request from 'supertest'
 
-import { LEGACY_PRODUCTION_ACKNOWLEDGEMENT, createApp, legacyApiEnabled } from './app.js'
+import { createApp } from './app.js'
+import { legacyApi } from './routes/legacyApi.js'
 
 /**
- * The legacy root routes take identity from a nurseId in the query or body, with no token. They are confirmed
- * off in production. These tests are the regression net that keeps them off: by default, and in production
- * even when ENABLE_LEGACY_API=true is set by mistake. No database is needed: an unmounted route 404s before any
- * handler runs, and no test here mounts them.
+ * The legacy root routes take identity from a nurseId in the query or body, with no token. Production must never
+ * serve them. dist/index.js calls createApp() with no options, and the production build does not contain
+ * src/routes/, so no environment variable can turn them on. These tests pin the runtime half of that: createApp()
+ * answers 404 on legacy paths under any env, including the variables that used to enable them. No database is
+ * needed: an unmounted route 404s before any handler runs.
  */
 async function withEnv(env: Record<string, string | undefined>, run: () => Promise<void> | void) {
   const previous = { ...process.env }
@@ -28,50 +30,32 @@ const LEGACY_PATHS = [
   ['post', '/auth/sign-in'],
   ['post', '/patient-summary'],
   ['get', '/conversation-session-counts'],
+  ['post', '/api/qwen-token'],
 ] as const
 
-test('legacy routes are off unless ENABLE_LEGACY_API is exactly "true"', () => {
-  assert.equal(legacyApiEnabled({}), false)
-  assert.equal(legacyApiEnabled({ ENABLE_LEGACY_API: '1' }), false)
-  assert.equal(legacyApiEnabled({ ENABLE_LEGACY_API: 'TRUE' }), false)
-  assert.equal(legacyApiEnabled({ ENABLE_LEGACY_API: 'true', NODE_ENV: 'test' }), true)
-})
+const ENVIRONMENTS: Record<string, string | undefined>[] = [
+  {},
+  { NODE_ENV: 'production', ENABLE_LEGACY_API: 'true' },
+  { NODE_ENV: 'production', ENABLE_LEGACY_API: 'true', ALLOW_LEGACY_API_IN_PRODUCTION: 'unauthenticated-patient-data' },
+  { NODE_ENV: undefined, ENABLE_LEGACY_API: 'true' },
+  { NODE_ENV: 'development', ENABLE_LEGACY_API: 'true' },
+]
 
-test('production ignores ENABLE_LEGACY_API=true without the written acknowledgement', () => {
-  const errors: unknown[] = []
-  const original = console.error
-  console.error = (...args: unknown[]) => { errors.push(args) }
-  try {
-    assert.equal(legacyApiEnabled({ ENABLE_LEGACY_API: 'true', NODE_ENV: 'production' }), false)
-    assert.equal(legacyApiEnabled({ ENABLE_LEGACY_API: 'true', NODE_ENV: 'production', ALLOW_LEGACY_API_IN_PRODUCTION: 'yes' }), false)
-    assert.equal(errors.length, 2)
-    assert.equal(
-      legacyApiEnabled({ ENABLE_LEGACY_API: 'true', NODE_ENV: 'production', ALLOW_LEGACY_API_IN_PRODUCTION: LEGACY_PRODUCTION_ACKNOWLEDGEMENT }),
-      true,
-    )
-  } finally {
-    console.error = original
-  }
-})
-
-for (const env of [
-  { label: 'by default', vars: { ENABLE_LEGACY_API: undefined, NODE_ENV: 'test' } },
-  { label: 'in production with the flag set by mistake', vars: { ENABLE_LEGACY_API: 'true', NODE_ENV: 'production', ALLOW_LEGACY_API_IN_PRODUCTION: undefined } },
-]) {
-  test(`legacy patient-data routes answer 404 ${env.label}`, async () => {
-    await withEnv(env.vars, async () => {
-      const original = console.error
-      console.error = () => {}
-      try {
-        const app = createApp()
-        for (const [method, path] of LEGACY_PATHS) {
-          const response = await request(app)[method](path).send({ nurseId: '000000000000000000000000', patientId: 'x' })
-          assert.equal(response.status, 404, `${method.toUpperCase()} ${path}`)
-          assert.equal(response.headers.deprecation, undefined)
-        }
-      } finally {
-        console.error = original
+for (const env of ENVIRONMENTS) {
+  test(`createApp() serves no legacy route with env ${JSON.stringify(env)}`, async () => {
+    await withEnv(env, async () => {
+      const app = createApp()
+      for (const [method, path] of LEGACY_PATHS) {
+        const response = await request(app)[method](path).send({ nurseId: '000000000000000000000000' })
+        assert.equal(response.status, 404, `${method.toUpperCase()} ${path} answered ${response.status}`)
+        assert.equal(response.headers.deprecation, undefined)
       }
     })
   })
 }
+
+test('the 404s above are meaningful: the same paths are mounted when the legacy router is passed in', async () => {
+  const response = await request(createApp({ legacyApi: legacyApi() })).post('/patient-summary').send({})
+  assert.notEqual(response.status, 404)
+  assert.equal(response.headers.deprecation, 'true')
+})

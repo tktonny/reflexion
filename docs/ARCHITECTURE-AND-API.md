@@ -50,7 +50,7 @@ REFLEXION/
 │       │   ├── routes/   # identity, patients, devices, sessions, tools, carePlan, monitoring, notifications, admin
 │       │   ├── platform/ # http, auth, tokens, crypto, idempotency, rateLimit, collections, objectStore, qwen, audit, ids
 │       │   └── monitoring/ # reassurance status engine + rule registry
-│       ├── routes/       # Legacy /api/* (gated by ENABLE_LEGACY_API), incl. nurse-patient-config
+│       ├── routes/       # Legacy /api/* (dev-only, excluded from the production build), incl. nurse-patient-config
 │       ├── jobs/         # outboxWorker (pm2 reflexion-worker), finalizeDay, crons, ensureIndexes
 │       └── scripts/      # bootstrapAdmin, provisionDevice, migrations, smoke tests
 ├── mirror-app/           # Expo/RN smart-mirror (the device). Pairing, realtime conversation, wake word.
@@ -265,7 +265,7 @@ Sources: `admin-web/src/*`.
 
 **Build** — `npm run build` = `tsc` → `dist/` (`package.json` `"build":"tsc"`). Node.js 24.x runtime, pinned locally and in CI by the repository `.nvmrc` (`24.18.0`); `geoip-lite@2` requires Node 24 or newer. Local/CI tests use MongoDB `7.0.14`; production uses a MongoDB 7.0-series Atlas replica set until a later version passes the full suite. Release order in the runbook: `npm ci` → typecheck → test → coverage → `npm run build` → `npm run db:indexes`; then bootstrap admin + provision devices via CLI (`phase3-server-deployment.md:26-45`).
 
-**Config** — comes from `reflexion-server/.env` via `dotenv` (`import 'dotenv/config'` at `src/index.ts:1`). `.env` is present locally but **not committed** (only `.env.example` is the variable inventory, `phase3-server-deployment.md:23`). Notable vars: `PORT`/`HOST`, `MONGODB_*`, `JWT_SECRET`, `PAIRING_PEPPER`, `CREDENTIAL_ENCRYPTION_KEY`, `CORS_ALLOWED_ORIGINS`, `AUTH_RATE_LIMIT_PER_MINUTE`, `API_RATE_LIMIT_PER_MINUTE`, `ENABLE_LEGACY_API`, Qwen keys, object-store config.
+**Config** — comes from `reflexion-server/.env` via `dotenv` (`import 'dotenv/config'` at `src/index.ts:1`). `.env` is present locally but **not committed** (only `.env.example` is the variable inventory, `phase3-server-deployment.md:23`). Notable vars: `PORT`/`HOST`, `MONGODB_*`, `JWT_SECRET`, `PAIRING_PEPPER`, `CREDENTIAL_ENCRYPTION_KEY`, `CORS_ALLOWED_ORIGINS`, `AUTH_RATE_LIMIT_PER_MINUTE`, `API_RATE_LIMIT_PER_MINUTE`, Qwen keys, object-store config.
 
 The exact server dependency `geoip-lite@2.0.3` requires Node 24 or newer; the repository pins `24.18.0` in `.nvmrc` and in CI. Provider-specific deployment configuration is external and must pin Node `24.18.0` and MongoDB Atlas 7.0.x.
 
@@ -284,7 +284,7 @@ The exact server dependency `geoip-lite@2.0.3` requires Node 24 or newer; the re
 - **iOS**: `npx expo run:ios`.
 - Client cutover: the API origin must be compiled into each release build (`EXPO_PUBLIC_*` env); do not rely on an old origin baked into an existing APK (`phase3-server-deployment.md:64-66`).
 
-**Legacy API** — the legacy `/api/*` routes (used by caregiver-app's `apiClient`) are only mounted when `ENABLE_LEGACY_API=true`, and then serve `Deprecation`/`Sunset` headers (`app.ts:37-44`). The v1 API (`/api/v1`) is always mounted with rate limiting + audit (`app.ts:35-36`).
+**Legacy API** — the legacy `/api/*` routes (used by caregiver-app's `apiClient`) are **not in the production build**: `npm run build` compiles `tsconfig.build.json`, which excludes `src/routes/`, and `src/scripts/checkLegacyBoundary.ts` fails the build if any compiled file imports it. No env var enables them. They are mounted only from source, via `createApp({ legacyApi: legacyApi() })` in tests and `npm run dev:legacy`, and then serve `Deprecation`/`Sunset` headers (`src/routes/legacyApi.ts`). The v1 API (`/api/v1`) is always mounted with rate limiting + audit (`app.ts:35-36`).
 
 ---
 
@@ -303,7 +303,7 @@ App wiring (`src/app.ts`):
 - 404 for unknown `/api/v1/*` → `ROUTE_NOT_FOUND` (`v1NotFound`, `http.ts:22`), then `apiErrorHandler`.
 - Health (NOT under `/api/v1`, no auth): `GET /health`, `GET /healthcheck` → `{ ok: true }`.
 
-There is **no explicit API-version request/response header** other than the `/api/v1` path segment. Legacy API (`ENABLE_LEGACY_API=true`) is mounted after v1 and, when active, adds `Deprecation: true` + `Sunset` headers to legacy responses only.
+There is **no explicit API-version request/response header** other than the `/api/v1` path segment. Legacy API (development only, never in the production build) is mounted after v1 and, when mounted, adds `Deprecation: true` + `Sunset` headers to legacy responses only.
 
 ---
 
@@ -555,7 +555,7 @@ Cited files: router `src/v1/router.ts`; routes `src/v1/routes/{identity,patients
 
 Scope: `reflexion-server/`. All file:line citations are relative to `reflexion-server/src/`.
 Two API surfaces coexist in one Express app (`app.ts`): the **v1 platform** (`/api/v1/*`, always on) and the
-**legacy caregiver API** (root-mounted, gated by `ENABLE_LEGACY_API`). The legacy surface has been re-plumbed to
+**legacy caregiver API** (root-mounted, development only). The legacy surface has been re-plumbed to
 read/write v1 collections where possible (see `lib/legacyV1Bridge.ts`, `lib/v1Conversations.ts`); the notes call out
 which endpoints still touch the old `NursePatientConfig`-family collections.
 
@@ -567,10 +567,11 @@ which endpoints still touch the old `NursePatientConfig`-family collections.
 
 - v1 is always mounted: `app.use('/api/v1', rateLimit(...), auditAccess, v1Router)` (`app.ts:36`). Auth sub-limit on
   `/api/v1/auth` (`app.ts:35`).
-- Legacy is mounted **only when `process.env.ENABLE_LEGACY_API === 'true'`** (`app.ts:37`). Router is mounted at the
-  **root** (`app.use(router)`, `app.ts:43`) — legacy paths have **no `/api/v1` prefix**.
-- Every legacy response carries deprecation headers set by a middleware inserted just before the router
-  (`app.ts:38-42`): `Deprecation: true` and `Sunset: <LEGACY_API_SUNSET or 'Thu, 31 Dec 2026 23:59:59 GMT'>`.
+- Legacy is mounted **only when a caller passes `createApp({ legacyApi })`**, which only tests and the
+  development entry `src/routes/devServer.ts` (`npm run dev:legacy`) do; `dist/index.js` cannot. It is mounted at the
+  **root** — legacy paths have **no `/api/v1` prefix**.
+- Every legacy response carries deprecation headers set by a middleware inside `legacyApi()`
+  (`src/routes/legacyApi.ts`): `Deprecation: true` and `Sunset: <LEGACY_API_SUNSET or 'Thu, 31 Dec 2026 23:59:59 GMT'>`.
   Both headers are CORS-exposed (`app.ts:59`).
 - Allowed request headers include `X-Device-Bootstrap` (used by v1 device flow), `Idempotency-Key`, `If-Match`
   (`app.ts:58`).
@@ -964,5 +965,5 @@ Device scopes granted on credential issue: `['session:write','session:read','car
 - **The mirror detects unlink/revocation only at conversation-screen mount** (`verifyStoredPairing` → `/configuration` 403 → back to pairing). There is no live re-check while a conversation is running, so a remote unlink takes effect on the next app restart. Optional enhancement: periodic re-verification (piggyback the device heartbeat).
 - **The backend logs only non-`ApiError` exceptions** (`src/v1/platform/http.ts`); 4xx business errors (e.g. `EXCHANGE_TICKET_INVALID`) are returned but not logged, so operational debugging often needs a direct DB query. Consider structured request/error audit logging.
 - **The backend `.env` is not committed** and lives only on the server (loaded via dotenv). It was lost once during the server rename and restored from a local copy — keep a secure backup or move to a secrets manager.
-- **Legacy `/api/*` is gated by `ENABLE_LEGACY_API=true`** (Sunset). The caregiver app still relies on legacy sign-in + `/api/nurse-patient-config/*`; migrate it fully onto v1 before disabling legacy.
+- **Legacy `/api/*` is development-only** (Sunset): it is not in the production build and no env var enables it. Caregiver-app code paths that still call legacy sign-in or `/api/nurse-patient-config/*` work only against `npm run dev:legacy`, not production.
 - **Four declared-but-unused collections** (`session_observations`, `notification_suppressions`, `feature_registry`, `model_registry`) are reserved and not yet written; `reminder_rules` is now the v4 routine source collection.

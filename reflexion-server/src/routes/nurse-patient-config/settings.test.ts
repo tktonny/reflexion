@@ -49,13 +49,13 @@ test('caregiver settings writes persist without blanking untouched fields', asyn
   process.env.JWT_SECRET = 'settings-test-jwt-secret-at-least-32-characters'
   process.env.PAIRING_PEPPER = 'settings-test-pairing-pepper-at-least-32-characters'
   process.env.CREDENTIAL_ENCRYPTION_KEY = 'settings-test-encryption-key-at-least-32-characters'
-  process.env.ENABLE_LEGACY_API = 'true'
   process.env.AUTH_RATE_LIMIT_PER_MINUTE = '1000'
   process.env.API_RATE_LIMIT_PER_MINUTE = '5000'
 
-  // Imported after the env is in place so createApp() sees ENABLE_LEGACY_API.
+  // Imported after the env is in place.
   const { createApp } = await import('../../app.js')
-  const app = request(createApp())
+  const { legacyApi } = await import('../legacyApi.js')
+  const app = request(createApp({ legacyApi: legacyApi() }))
   const db = await getDb()
 
   await db.collection(NURSE_CONFIG_COLLECTION).insertMany([
